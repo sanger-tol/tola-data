@@ -4,11 +4,11 @@
     "json_value": [
         {
             "name": "ena-assembly",
-            "description": "Returns a row for each assembly which is pubic in the ENA, or a row containing only the specimen's biosample accession and ToLID when there are no public assemblies for the specimen"
+            "description": "Returns a row for each \"Submitted\" or \"ENA Public\" assembly, or a row containing only the specimen's biosample accession and ToLID when there are no public assemblies for the specimen"
         },
         {
             "name": "ena-assembly-data",
-            "description": "Returns a row for each pair of `data.id` and `dataset.id` (or null if the data table entry is not in any dataset), plus a list of assemblies the dataset is in"
+            "description": "Returns a row for each pair of `data.id` and `dataset.id` (or `null` where the data table entry is not in any dataset), plus a list of each assembly with a GCA accession which the dataset is in"
         },
         {
             "name": "illumina-data",
