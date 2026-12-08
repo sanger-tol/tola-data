@@ -16,7 +16,7 @@ updating assembly table entries.
       "description": "mVulVul1.hap1.2 assembly for Vulpes vulpes",
       "specimen.id": "mVulVul1",
       "centre.name": "Wellcome Sanger Institute",
-      "category.id": "release",
+      "category.id": "curated",
       "component_type.id": "hap1",
       "bioproject_accession.id": "PRJEB75990",
       "genome_accession.id": null,
@@ -31,7 +31,7 @@ updating assembly table entries.
       "description": "mVulVul1.hap2.2 assembly for Vulpes vulpes",
       "specimen.id": "mVulVul1",
       "centre.name": "Wellcome Sanger Institute",
-      "category.id": "release",
+      "category.id": "curated",
       "component_type.id": "hap2",
       "bioproject_accession.id": "PRJEB75989",
       "genome_accession.id": null,
@@ -40,6 +40,10 @@ updating assembly table entries.
       "level": "chromosome",
       "is_principal": false,
     }
+  ],
+  "run_accessions": [
+    "ERR12862084",
+    "ERR12875147"
   ]
 }
 ```
@@ -54,11 +58,16 @@ Fields:
 - `component_type.id` required.  Should be "set" on the top level and set to
   the an ID from the `assembly_component_type` table.  Must be unique within
   a set.
+- `run_accessions` required.  A list of run accessions (`data.accession.id`)
+  for the genomic data used to create the assembly.  These will be linked to
+  the assembly via the `dataset` table.  Sets of run accessions which do not
+  have a corresponding dataset will cause an error.
 
 Component specific fields:
 
-- `centre.name` required, and must match an entry in the `centre` table.
-- `category.id` should be "release" for "Submitted" assemblies.
+- `centre.name` required, and must match an entry in the `centre` table, or
+  resolve to one via the `submitter_dict` table.
+- `category.id` should be "curated" for "Submitted" assemblies.
 - `bioproject_accession.id` required.  The assembly's BioProject accession.
 - `genome_accession.id` optional.  Can be set when updating.
 - `status.status_type.id` required.  Set to "Submitted" when recording new
@@ -77,6 +86,7 @@ can be listed by providing their `assembly.id` integer values.
 """
 
 import datetime as dt
+from itertools import combinations
 from typing import Any
 
 from tol.core.data_object import DataObject
@@ -139,17 +149,70 @@ class AssemblySetHandler:
                     "description",
                     "component_assn.component.status",
                     "component_assn.component.centre.name",
-                    "dataset_assn.dataset.data_assn.data",
+                    "component_assn.component.dataset_assn.dataset.data_assn.data.id",
                 ],
             )
         ]
+
+    def datasets_from_run_accessions(self, run_acc_list: list[str]) -> tuple[str, ...]:
+        """
+        Given a list of run accessions, returns the list of dataset IDs which
+        they belong to, or raises an exception if there is no combination of
+        datasets whose run accessions match the input list.
+        """
+
+        dataset_run_accs = self.__dataset_sets_from_run_accs(run_acc_list)
+
+        # Sort reversed, so more recent datasets are matched first
+        dataset_ids = sorted(dataset_run_accs, reverse=True)
+        all_run_acc_set = set(run_acc_list)
+        for r in range(1, len(dataset_ids)):
+            for chosen_ids in combinations(dataset_ids, r):
+                combo = set()
+                for ds_id in chosen_ids:
+                    combo |= dataset_run_accs[ds_id]
+                if combo == all_run_acc_set:
+                    # Tuple will be sorted descending, return it ascending
+                    return chosen_ids[::-1]
+
+        msg = (
+            f"Could not find a combination of datasets in {dataset_ids!r}"
+            " whose data table members matched run accessions {run_acc_list!r}"
+        )
+        raise AssemblySetHandlerError(msg)
+
+    def __dataset_sets_from_run_accs(
+        self, run_acc_list: list[str]
+    ) -> dict[str, set[str]]:
+        """
+        Loop from data through dataset and back to data to fetch all the data
+        members (and `accession.id`) of each dataset.
+        """
+        dataset_accs = {}
+        for data in self.client.ads_get_list(
+            "data",
+            filter_spec={"accession.id": {"in_list": {"value": run_acc_list}}},
+            requested_fields=["dataset_assn.dataset.data_assn.data.id"],
+        ):
+            if assn := data.dataset_assn:
+                for dataset_assn in assn:
+                    dataset = dataset_assn.dataset
+                    run_accs = set()
+                    for data_assn in dataset.data_assn:
+                        if acc := data_assn.data.accession:
+                            run_accs.add(acc.id)
+                    dataset_accs[dataset.id] = run_accs
+
+        return dataset_accs
 
     def get_cdo_attr(self, cdo: DataObject, name, *fields: str) -> str | None:
         if (val := getattr(cdo, name, None)) is not None:
             return self.get_cdo_attr(val, *fields) if fields else val
         return None
 
-    def extract_cdo_fields(self, cdo: DataObject, obj: AsmSet, fields: tuple[str, ...]):
+    def extract_cdo_fields(
+        self, cdo: DataObject, obj: AsmDict, fields: tuple[str, ...]
+    ):
         for fld in fields:
             path = fld.split(".")
             obj[fld] = self.get_cdo_attr(cdo, *path)
@@ -168,6 +231,7 @@ class AssemblySetHandler:
         )
 
         components = []
+        run_accs = set()
         cmpt_list = getattr(cdo, "component_assn", None)
         if cmpt_list is not None:
             for cmpt_rel in cmpt_list:
@@ -192,10 +256,22 @@ class AssemblySetHandler:
                     ),
                 )
                 components.append(cmpt_obj)
+                self.__accumulate_accessions_from_datasets(run_accs, cmpt)
         components.sort(key=lambda x: str(x.get("name")))
 
         asm_set["components"] = components
+        asm_set["run_accessions"] = sorted(run_accs)
+
         return asm_set
+
+    def __accumulate_accessions_from_datasets(
+        self, run_accs: set[str], asm: DataObject
+    ) -> None:
+        if assn := asm.dataset_assn:
+            for dataset_assn in assn:
+                for data_assn in dataset_assn.dataset.data_assn:
+                    if acc := data_assn.data.accession:
+                        run_accs.add(acc.id)
 
     def validate_required_fields(self, asm_set: AsmSet):
         if error := self.__run_validation(asm_set):
