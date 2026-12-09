@@ -263,13 +263,22 @@ class TolClient:
             return {"Token": tkn}
         return {}
 
-    def build_path(self, path):
+    def build_path(self, path: str):
         if path.startswith("/"):
             msg = "Error: unnecessary leading '/' in path: {path!r}"
             raise ValueError(msg)
         return "/".join((self.tolqc_url, self.api_path, path))
 
-    def json_get(self, path, payload=None):
+    def json_get(self, path: str, payload: dict | None = None):
+
+        # For fetches of entire "dict" tables against the tol-sdk API, ensure
+        # that we won't get bitten by `page_size` truncating the output!
+        if path.startswith("data/"):
+            if payload is None:
+                payload = {"page_size": 10_000}
+            elif not payload.get("page_size"):
+                payload["page_size"] = 10_000
+
         enc = self.__encode_payload(payload)
         r = requests.get(
             self.build_path(path),
@@ -403,8 +412,18 @@ class TolClient:
 
     @cached_property
     def centre_name_to_id_dict(self) -> dict[str, str]:
+        """
+        Returns a dict mapping both centre and submitter names to numeric
+        `centre.id`
+        """
         rspns_json = self.json_get("data/centre")
         nid = {x["attributes"]["name"]: x["id"] for x in rspns_json["data"]}
+        rspns_json = self.json_get("data/submitter_dict")
+        for sub in rspns_json["data"]:
+            if (rels := sub["relationships"]) and (centre := rels.get("centre")):
+                sub_name = sub["id"]
+                if not nid.get(sub_name):
+                    nid[sub_name] = centre["data"]["id"]
         return nid
 
     @cached_property
