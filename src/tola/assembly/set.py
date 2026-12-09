@@ -17,6 +17,7 @@ updating assembly table entries.
       "specimen.id": "mVulVul1",
       "centre.name": "Wellcome Sanger Institute",
       "category.id": "curated",
+      "file_path": "mVulVul1.3/mVulVul1.hap1.3.primary.curated.fa.gz",
       "component_type.id": "hap1",
       "bioproject_accession.id": "PRJEB75990",
       "genome_accession.id": null,
@@ -32,6 +33,7 @@ updating assembly table entries.
       "specimen.id": "mVulVul1",
       "centre.name": "Wellcome Sanger Institute",
       "category.id": "curated",
+      "file_path": "mVulVul1.3/mVulVul1.hap2.3.primary.curated.fa.gz",
       "component_type.id": "hap2",
       "bioproject_accession.id": "PRJEB75989",
       "genome_accession.id": null,
@@ -68,6 +70,8 @@ Component specific fields:
 - `centre.name` required, and must match an entry in the `centre` table, or
   resolve to one via the `submitter_dict` table.
 - `category.id` should be "curated" for "Submitted" assemblies.
+- `file_path` required, the relative path to the FASTA file from the
+  `assembly/curated` subdirectory.
 - `bioproject_accession.id` required.  The assembly's BioProject accession.
 - `genome_accession.id` optional.  Can be set when updating.
 - `status.status_type.id` required.  Set to "Submitted" when recording new
@@ -266,6 +270,7 @@ class AssemblySetHandler:
                         "specimen.id",
                         "centre.name",
                         "category.id",
+                        "file_path",
                         "component_type.id",
                         "bioproject_accession.id",
                         "genome_accession.id",
@@ -337,6 +342,7 @@ class AssemblySetHandler:
                     "centre.name",
                     "bioproject_accession.id",
                     "status.status_type.id",
+                    "file_path",
                     "level",
                     "is_principal",
                 ),
