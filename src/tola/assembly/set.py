@@ -86,7 +86,7 @@ can be listed by providing their `assembly.id` integer values.
 """
 
 import datetime as dt
-from itertools import combinations
+from itertools import combinations, product
 from typing import Any
 
 from tol.core.data_object import DataObject
@@ -101,6 +101,31 @@ class AssemblySetHandlerError(Exception):
     """
     Error from an AssemblySetHandler
     """
+
+
+def choose_dataset_ids(
+    run_acc_list: list[str], dataset_run_accs: dict[str, set[str]]
+) -> tuple[str, ...] | None:
+    """
+    Given a list of run accessions, and a `dict` of dataset IDs to sets of run
+    accessions, chooses the shortest list of datasets which cover all the run
+    accessions, or `None` when no combination of datasets cover the run
+    accessions.
+    """
+
+    # Sort reversed, so more recent datasets (by ULID) are matched first
+    dataset_ids = sorted(dataset_run_accs, reverse=True)
+    all_run_acc_set = set(run_acc_list)
+    for r in range(1, len(dataset_ids) + 1):
+        for chosen_ids in combinations(dataset_ids, r):
+            combo = set()
+            for ds_id in chosen_ids:
+                combo |= dataset_run_accs[ds_id]
+            if combo == all_run_acc_set:
+                # Tuple will be sorted descending, return it ascending
+                return chosen_ids[::-1]
+
+    return None
 
 
 type AsmSet = dict[str, Any]
@@ -154,30 +179,24 @@ class AssemblySetHandler:
             )
         ]
 
-    def datasets_from_run_accessions(self, run_acc_list: list[str]) -> tuple[str, ...]:
+    def dataset_ids_from_run_accessions(
+        self, run_acc_list: list[str]
+    ) -> tuple[str, ...]:
         """
-        Given a list of run accessions, returns the list of dataset IDs which
-        they belong to, or raises an exception if there is no combination of
-        datasets whose run accessions match the input list.
+        Given a list of run accessions, queries the database for datasets they
+        are members of, then either returns the list of dataset IDs which
+        contain them, or raises an exception when no combination of datasets
+        matches the input list.
         """
 
         dataset_run_accs = self.__dataset_sets_from_run_accs(run_acc_list)
 
-        # Sort reversed, so more recent datasets are matched first
-        dataset_ids = sorted(dataset_run_accs, reverse=True)
-        all_run_acc_set = set(run_acc_list)
-        for r in range(1, len(dataset_ids)):
-            for chosen_ids in combinations(dataset_ids, r):
-                combo = set()
-                for ds_id in chosen_ids:
-                    combo |= dataset_run_accs[ds_id]
-                if combo == all_run_acc_set:
-                    # Tuple will be sorted descending, return it ascending
-                    return chosen_ids[::-1]
+        if ds_ids := choose_dataset_ids(run_acc_list, dataset_run_accs):
+            return ds_ids
 
         msg = (
-            f"Could not find a combination of datasets in {dataset_ids!r}"
-            " whose data table members matched run accessions {run_acc_list!r}"
+            f"Could not find a combination of datasets in {dataset_run_accs!r}"
+            f" whose `data.accession.id` match run accessions {run_acc_list!r}"
         )
         raise AssemblySetHandlerError(msg)
 
@@ -191,6 +210,7 @@ class AssemblySetHandler:
         dataset_accs = {}
         for data in self.client.ads_get_list(
             "data",
+            # Could filter here for datasets with particular statuses
             filter_spec={"accession.id": {"in_list": {"value": run_acc_list}}},
             requested_fields=["dataset_assn.dataset.data_assn.data.id"],
         ):
@@ -331,6 +351,18 @@ class AssemblySetHandler:
                     dt.datetime.fromisoformat(status_time)
                 )
 
+        # Run accessions
+        run_accessions = asm_set.get("run_accessions")
+        if not run_accessions:
+            return "Set must have a list of one or more 'run_accessions'"
+
+        dataset_ids = self.dataset_ids_from_run_accessions(run_accessions)
+        if not dataset_ids:
+            return f"Failed to fetch datasets IDs for {run_accessions = }"
+        # Could check that we have at least two dataset IDs, since we almost
+        # always have both Hi-C and long read datasets?
+        asm_set["dataset_ids"] = dataset_ids
+
         # All OK!
         return None
 
@@ -400,7 +432,11 @@ class AssemblySetHandler:
         ads = self.client.ads
 
         # Prepare assembly set specs
-        set_spec = {key: val for key, val in asm_set.items() if key != "components"}
+        set_spec = {
+            key: val
+            for key, val in asm_set.items()
+            if key not in {"components", "dataset_ids", "run_accessions"}
+        }
 
         # Prepare assembly component specs
         cmpt_specs = []
@@ -457,7 +493,7 @@ class AssemblySetHandler:
             "loader/status/assembly", (ndjson_row(x) for x in status_specs)
         )
 
-        existing_links = {
+        existing_cmpt_links = {
             x.component.id  # ty: ignore[missing-union-attribute]
             for x in self.client.ads_get_list(
                 "assembly_source",
@@ -466,18 +502,41 @@ class AssemblySetHandler:
         }
 
         # Link components to sets by writing new entries into assembly_components
-        link_specs = [
+        cmpt_link_specs = [
             {
                 "source.id": set_obj.id,
                 "component.id": cmpt.id,
             }
             for cmpt in cmpt_objs
-            if cmpt.id not in existing_links
+            if cmpt.id not in existing_cmpt_links
         ]
-        if link_specs:
+        if cmpt_link_specs:
             ads.insert(
                 "assembly_source",
-                dicts_to_core_data_objects(ads, "assembly_source", link_specs),
+                dicts_to_core_data_objects(ads, "assembly_source", cmpt_link_specs),
+            )
+
+        # Link datasets to component assemblies
+        cmpt_ids = [cmpt.id for cmpt in cmpt_objs]
+        exisiting_ds_links = {
+            (x.assembly.id, x.dataset.id)  # ty: ignore[missing-union-attribute]
+            for x in self.client.ads_get_list(
+                "assembly_dataset",
+                filter_spec={"assembly.id": {"in_list": {"value": cmpt_ids}}},
+            )
+        }
+        ds_link_specs = [
+            {
+                "assembly.id": p[0],
+                "dataset.id": p[1],
+            }
+            for p in product(cmpt_ids, asm_set["dataset_ids"])
+            if p not in exisiting_ds_links
+        ]
+        if ds_link_specs:
+            ads.insert(
+                "assembly_dataset",
+                dicts_to_core_data_objects(ads, "assembly_dataset", ds_link_specs),
             )
 
         # Fetch the new assembly set from the database
