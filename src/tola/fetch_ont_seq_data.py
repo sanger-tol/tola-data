@@ -345,6 +345,7 @@ def product_from_collection(coll):
     # fmt: off
     for dir_name, dir_type in (
         ("merged",      "BAM"),
+        ("output",      "BAM"),
         ("reads",       "FAST5_TAR_DIR"),
         ("fast5_pass",  "FAST5_DIR"),
         ("pod5",        "POD5_DIR"),
@@ -360,7 +361,6 @@ def product_from_collection(coll):
                 type_prefix,
                 dir_type,
             )
-    # fmt: on
 
     # Trap multiplexed, re-basecalled BAMs with paths like:
     #   /seq/ont/promethion/offline-basecalls/...
@@ -376,6 +376,7 @@ def product_from_collection(coll):
             type_prefix,
             "BAM",
         )
+    # fmt: on
 
     return product_locs
 
@@ -393,7 +394,11 @@ def append_product_dir(product_locs, product_dir, type_prefix, dir_type):
                             {
                                 "name": obj.name,
                                 "remote_path": f"irods:{obj.path}/{obj.name}",
-                                "file_type": file_type,
+                                "file_type": (
+                                    "LEGACY_RECALL_BAM"
+                                    if obj.name == "pass_merged.bam"
+                                    else file_type
+                                ),
                                 "size_bytes": obj.size(),
                                 "md5": obj.checksum(),
                             }
