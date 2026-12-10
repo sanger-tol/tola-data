@@ -52,6 +52,8 @@ def cli(tolqc_alias, input_files, from_run_accessions):
     )
 
     conn = duckdb.connect()
+    # Set long timeout for ENA filereport endpoint
+    conn.execute("SET http_timeout = 240")
     create_missing_insdc_table(client, conn)
 
     if from_run_accessions:

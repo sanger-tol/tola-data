@@ -228,6 +228,11 @@ class EnaCache(CacheDB):
             f"{col} AS {alias}" for alias, col in ena_fields.items()
         )
 
+        # Set a long HTTP timeout since the ENA filereport endpoint is
+        # sometimes slow to respond.
+        old_timeout = self.execute("SELECT current_setting('http_timeout')").fetchone()
+        self.execute("SET http_timeout = 240")
+
         # Fetch ENA records for this accession
         sql = f"""
           CREATE OR REPLACE TABLE ena AS
@@ -241,10 +246,11 @@ class EnaCache(CacheDB):
         except duckdb.BinderException:
             # Empty result for accession
             return
+        finally:
+            self.execute("SET http_timeout = ?", old_timeout)
 
         if row := self.execute("SELECT count_star() FROM ena").fetchone():
             return row[0]
-
 
     def load_ena_assemblies(self, loaded: list[dict[str, str]]) -> None:
         # Get new ENA assembly records by joining to the tolqc table.
