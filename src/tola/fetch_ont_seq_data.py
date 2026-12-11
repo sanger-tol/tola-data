@@ -4,6 +4,8 @@ import pathlib
 import re
 import sys
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any, Literal
 
 import click
 from partisan.irods import AVU, Collection, DataObject, Timestamp, query_metadata
@@ -324,7 +326,7 @@ def product_from_collection(coll):
     top_types, sub_names = sub_collection_names(coll)
 
     type_prefix = "RECALL" if "/offline-" in str(coll.path) else "RAW"
-    product_locs = []
+    product_locs: list[dict[str, Any]] = []
 
     if "FASTQ" in top_types:
         append_product_dir(
@@ -361,27 +363,28 @@ def product_from_collection(coll):
                 type_prefix,
                 dir_type,
             )
+    # fmt: on
 
     # Trap multiplexed, re-basecalled BAMs with paths like:
     #   /seq/ont/promethion/offline-basecalls/...
     #     .../5mcg_5hmcg_6ma/merged/pass/barcode07/ONTRUN-304[...]_merged.bam
-    if (
-        not product_locs
-        and type_prefix == "RECALL"
-        and coll.path.parent.name == "pass"
-    ):
+    if type_prefix == "RECALL" and coll.path.parent.name == "pass":
         append_product_dir(
             product_locs,
             coll.path,
             type_prefix,
             "BAM",
         )
-    # fmt: on
 
     return product_locs
 
 
-def append_product_dir(product_locs, product_dir, type_prefix, dir_type):
+def append_product_dir(
+    product_locs: list[dict[str, Any]],
+    product_dir: Path,
+    type_prefix: Literal["RECALL", "RAW"],
+    dir_type: str,
+):
     file_type = f"{type_prefix}_{dir_type}"
     if file_type == "RECALL_BAM":
         for rc_coll in Collection(product_dir / "pass"), Collection(product_dir):
@@ -396,7 +399,9 @@ def append_product_dir(product_locs, product_dir, type_prefix, dir_type):
                                 "remote_path": f"irods:{obj.path}/{obj.name}",
                                 "file_type": (
                                     "LEGACY_RECALL_BAM"
-                                    if obj.name == "pass_merged.bam"
+                                    if re.fullmatch(
+                                        r"(pass|barcode\d+)_merged.bam", obj.name
+                                    )
                                     else file_type
                                 ),
                                 "size_bytes": obj.size(),
