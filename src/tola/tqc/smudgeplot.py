@@ -68,12 +68,10 @@ class SmudgeplotError(Exception):
 @click.option(
     "--threshold",
     type=int,
-    default=10,
-    show_default=True,
     help=(
         """
         Threshold for smudgeplot's `hetmers` command, the count below which
-        K-mers are considered erroneous.
+        K-mers are considered erroneous. [default: 10]
         """
     ),
 )
@@ -155,10 +153,16 @@ def smudgeplot(
             " is set."
         )
 
-    if (threshold, min_coverage or max_coverage) and not run_flag:
+    run_only = {
+        "--threshold": threshold,
+        "--min-coverage": min_coverage,
+        "--max-coverage": max_coverage,
+        "--coverage": coverage,
+    }
+    if not run_flag and (given := [k for k, v in run_only.items() if v is not None]):
         sys.exit(
-            "The --threshold, --min-coverage or --max-coverage options are only used"
-            " when the --run flag is set."
+            f"The {', '.join(given)} option(s) are only used when the --run flag"
+            " is set."
         )
 
     results = []
@@ -175,7 +179,7 @@ def smudgeplot(
                 report_file = new_smudgeplot_run(
                     rdir,
                     smudgeplot_cmd=smudgeplot_cmd,
-                    threshold=threshold,
+                    threshold=10 if threshold is None else threshold,
                     min_coverage=min_coverage,
                     max_coverage=max_coverage,
                     coverage=coverage,
