@@ -6,6 +6,7 @@ import tempfile
 from pathlib import Path
 
 import click
+from tol.core.data_object import ErrorObject
 
 from tola.filesystem import (
     TolFileSystemError,
@@ -127,17 +128,17 @@ class SmudgeplotError(Exception):
     ),
 )
 def smudgeplot(
-    ctx,
-    run_flag,
-    cli_dataset_id,
-    threshold,
-    min_coverage,
-    max_coverage,
-    coverage,
-    thread_count,
-    folder_location_id,
-    smudgeplot_cmd,
-    input_dirs,
+    ctx: click.Context,
+    run_flag: bool,
+    cli_dataset_id: str | None,
+    threshold: int,
+    min_coverage: int | None,
+    max_coverage: int | None,
+    coverage: float | None,
+    thread_count: int,
+    folder_location_id: str,
+    smudgeplot_cmd: str,
+    input_dirs: list[Path],
 ):
     """
     Load smudgeplot results into TolQC.
@@ -155,9 +156,9 @@ def smudgeplot(
             " is set."
         )
 
-    if (threshold, min_coverage or max_coverage) and not run_flag:
+    if (coverage or min_coverage or max_coverage) and not run_flag:
         sys.exit(
-            "The --threshold, --min-coverage or --max-coverage options are only used"
+            "The --coverage, --min-coverage and --max-coverage options are only used"
             " when the --run flag is set."
         )
 
@@ -246,7 +247,16 @@ def store_smudgeplot_results(
 
     # Store SmudgeplotMetrics
     ads = client.ads
-    (gsm,) = ads.upsert(tbl_name, [ads.data_object_factory(tbl_name, attributes=attr)])
+    upsert_rslt = ads.upsert(
+        tbl_name, [ads.data_object_factory(tbl_name, attributes=attr)]
+    )
+    if upsert_rslt is not None:
+        (gsm,) = upsert_rslt
+    if upsert_rslt is None or isinstance(gsm, ErrorObject):
+        msg = f"Failed to upsert to {tbl_name!r} attributes = {attr!r}"
+        if upsert_rslt is not None:
+            msg += f" error = {gsm!r}"
+        raise SmudgeplotError(msg)
 
     # Store smudgeplot images and histogram data
     files = upload_files(
@@ -285,12 +295,12 @@ def attr_from_report(report):
 def new_smudgeplot_run(
     rdir: Path,
     *,
-    smudgeplot_cmd=None,
-    threshold=None,
+    smudgeplot_cmd: str,
+    threshold: int,
+    thread_count: int,
     min_coverage=None,
     max_coverage=None,
     coverage=None,
-    thread_count=None,
 ):
     cli_opts = {
         "-cov_min": min_coverage,
